@@ -1,6 +1,6 @@
 # Integrating ONOS with Kathará
 
-This tutorial explains how to build and run a standalone Docker image integrating Kathará and ONOS.
+This repository provides a **multi-stage Docker image** integrating the compiled ONOS SDN controller on top of `kathara/core`.
 
 ## Get it from Docker Hub
 
@@ -24,21 +24,12 @@ You can run the container in interactive mode:
 
 ## Build the Docker Image
 
-Run the following command to build the image from scratch:
+Run the following command from this repository directory to build the multi-stage image from scratch:
 
 ```bash
-# get the onos-classic
-git clone https://github.com/ONOS-resurrection-project/onos-classic.git
-
-# navigate to onos-classic/docs directory
-cd onos-classic/docs/
-
-# clone this repository
 git clone https://github.com/ONOS-resurrection-project/katharaXonos.git
-
-# from the katharaXonos directory:
-cd katharaXonos/
-docker build -t kathara/onos-classic . --no-cache
+cd katharaXonos
+docker build -t kathara/onos-classic .
 ```
 
 Once the image build completes, verify the environment using the following steps:
@@ -77,52 +68,44 @@ tcpdump --version
 ping -V
 ```
 
-### 3. Verify Python, NetworkX, and Java Environments
+### 3. Verify Java Runtime and Compiled ONOS Package
 
-Check the runtime dependencies required by Bazel and ONOS:
+Check that the Java 11 JRE and compiled ONOS distribution are present (and that build-only tools like Bazel and Python 2 are not left in the final image):
 
 ```bash
-# Verify Java (Temurin / OpenJDK 11)
+# Verify Java 11 JRE
 java -version
+echo "$JAVA_HOME"
 
-# Verify Python 2 (required by Bazel ONOS toolchains)
-python2 -V
-
-# Verify Python 3 and NetworkX
-python3 -V
-python3 -c "import networkx as nx; print(f'NetworkX version: {nx.__version__}')"
+# Verify compiled ONOS distribution
+ls -la "$ONOS_HOME"
 ```
 
-### 4. Verify Bazel and ONOS Installation
+### 4. Start and Test ONOS
 
-Confirm the build tools and repository paths:
-
-```bash
-# Verify Bazel version
-bazel version
-
-# Verify ONOS source folder
-ls -la $ONOS_ROOT
-```
-
-### 5. Start and Test ONOS
-
-- Run the preconfigured helper script to start the ONOS controller:
+- Run the preconfigured helper script to start the ONOS controller (honors `ONOS_APPS`, defaulting to `drivers,openflow,gui2`):
 
   ```bash
   start-onos
   ```
 
-- Once ONOS has booted up, test accessing the ONOS CLI from inside the container:
+  _(To run ONOS in the background inside a detached `screen` session, e.g. from a Kathará `.startup` file:)_
 
   ```bash
-  source $ONOS_ROOT/tools/dev/bash_profile
-  onos onos@localhost
+  screen -dmS onos bash -c 'export ONOS_APPS="drivers,openflow,gui2,fwd,proxyarp" && /usr/local/bin/start-onos >/var/log/onos.log 2>&1'
+  ```
+
+- Once ONOS has booted up, open the ONOS CLI directly from inside the container:
+
+  ```bash
+  onos
+  # or: onos localhost
+  # or: onos onos@localhost
   ```
 
   _(Default credentials: username `onos`, password `rocks`)_
 
-### 6. Access the Web GUI
+### 5. Access the Web GUI
 
 Open your web browser and navigate to:
 
@@ -130,7 +113,7 @@ Open your web browser and navigate to:
 - **Username**: `onos` or `karaf`
 - **Password**: `rocks` or `karaf`
 
-### 7. Lab Example
+### 6. Lab Example
 
 Please follow this [lab-tutorial](./labs/ovs/README.md) for the LAB.
 

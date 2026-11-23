@@ -1,54 +1,110 @@
+FROM --platform=$BUILDPLATFORM debian:12 AS builder
+
+ARG BUILDARCH
+ARG ONOS_REPO=https://github.com/ONOS-resurrection-project/onos-classic.git
+ARG ONOS_BRANCH=master
+ARG ONOS_PROFILE=default
+ARG BAZEL_VERSION=6.0.0-pre.20220421.3
+
+ENV DEBIAN_FRONTEND="noninteractive"
+
+# dependencies:
+RUN echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list.d/bullseye.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        apt-transport-https \
+        build-essential \
+        bzip2 \
+        ca-certificates \
+        curl \
+        git \
+        gnupg \
+        perl \
+        python2 \
+        python3 \
+        unzip \
+        wget \
+        zip && \
+    rm -f /etc/apt/sources.list.d/bullseye.list && \
+    wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public \
+        | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg && \
+    echo "deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb bookworm main" \
+        > /etc/apt/sources.list.d/adoptium.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends temurin-11-jdk && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install Bazel
+RUN ARCH="${BUILDARCH:-$(dpkg --print-architecture)}" && \
+    case "${ARCH}" in \
+        amd64) BAZEL_ARCH="x86_64" ;; \
+        arm64) BAZEL_ARCH="arm64" ;; \
+        *) echo "Unsupported BUILDARCH: ${ARCH}" >&2; exit 1 ;; \
+    esac && \
+    wget -q "https://releases.bazel.build/6.0.0/rolling/${BAZEL_VERSION}/bazel-${BAZEL_VERSION}-linux-${BAZEL_ARCH}" \
+        -O /usr/local/bin/bazel && \
+    chmod +x /usr/local/bin/bazel
+
+# clone ONOS and compile the source 
+WORKDIR /src/onos
+RUN git clone --depth 1 --branch "${ONOS_BRANCH}" "${ONOS_REPO}" .
+RUN bazel build //:onos-package --define profile="${ONOS_PROFILE}"
+
+# Extract the compiled ONOS tarball
+RUN mkdir -p /output && \
+    tar -xzf /src/onos/bazel-bin/onos.tar.gz -C /output --strip-components=1 && \
+    rm -rf /output/apache-karaf-*/bin/*.bat /output/apache-karaf-*/bin/contrib/karaf-service-win.exe
+
+# combining onos with kathara
 FROM kathara/core:latest
+LABEL org.opencontainers.image.authors="Kathara Team <contact@kathara.org>"
 
-# Set non-interactive to avoid apt prompts during build
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND="noninteractive"
 
-# Update repositories and install dependencies
-# Refinement: Replaced python2 with python3 as python2 is deprecated in modern Ubuntu/Debian bases used by Kathará.
-# Note: Installing Temurin Java 11 from Eclipse Adoptium because Debian 12 (Bookworm), because kathara latest image is on debian 12
-# dropped openjdk-11-jdk, and older ONOS versions strictly require Java 11 to build.
-# We temporarily add the Debian 11 (Bullseye) repository to install Python 2 
-# because Bazel's rules_python explicitly checks for a real Python 2 interpreter.
-RUN echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list.d/bullseye.list \
-    && apt-get update && apt-get install -y \
-    python3 python3-networkx python2 build-essential perl curl wget zip bzip2 \
-    screen xterm git apt-transport-https gnupg \
-    && rm /etc/apt/sources.list.d/bullseye.list \
-    && wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor | tee /etc/apt/trusted.gpg.d/adoptium.gpg > /dev/null \
-    && echo "deb https://packages.adoptium.net/artifactory/deb bookworm main" > /etc/apt/sources.list.d/adoptium.list \
-    && apt-get update && apt-get install -y temurin-11-jdk \
-    && rm -rf /var/lib/apt/lists/*
+# jre-11
+RUN wget -qO - https://packages.adoptium.net/artifactory/api/gpg/key/public \
+        | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg && \
+    echo "deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb bookworm main" \
+        > /etc/apt/sources.list.d/adoptium.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends temurin-11-jre && \
+    ln -s "/usr/lib/jvm/temurin-11-jre-$(dpkg --print-architecture)" /usr/lib/jvm/java-11-temurin && \
+    apt-get clean && \
+    rm -rf /tmp/* /var/lib/apt/lists/* /var/tmp/*
 
-# Download and setup Bazel
-RUN wget https://releases.bazel.build/6.0.0/rolling/6.0.0-pre.20220421.3/bazel-6.0.0-pre.20220421.3-linux-x86_64 -O /usr/bin/bazel \
-    && chmod +x /usr/bin/bazel
+ENV JAVA_HOME="/usr/lib/jvm/java-11-temurin"
+ENV EXTRA_JAVA_OPTS="-Djdk.util.zip.disableZip64ExtraFieldValidation=true"
+ENV ONOS_HOME="/opt/onos"
+ENV ONOS_USER="onos"
+ENV PATH="${PATH}:${ONOS_HOME}/bin"
 
-# Define environment variables
-ENV ONOS_ROOT=/root/onos-classic
-ENV ONOS_USER=onos
+# Copy ONOS runtime package
+COPY --from=builder /output /opt/onos
 
-# Add ONOS profile to bashrc so new interactive terminals have the 'onos' and 'ok' commands
-RUN echo "source \$ONOS_ROOT/tools/dev/bash_profile" >> /root/.bashrc
+# script to start onos automatically when the container runs
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'set -euo pipefail' \
+    'export ONOS_HOME="${ONOS_HOME:-/opt/onos}"' \
+    'export ONOS_APPS="${ONOS_APPS:-drivers,openflow,gui2}"' \
+    'exec "${ONOS_HOME}/bin/onos-service" "$@"' \
+    > /usr/local/bin/start-onos && \
+    chmod +x /usr/local/bin/start-onos
 
-# Fix: The 'onos' CLI script (tools/test/bin/onos) runs:
-#   ssh -p 8101 $OCI "$@"
-# without specifying a user, so SSH defaults to 'root'. This SSH config
-# ensures port-8101 connections automatically use the 'onos' user.
-RUN mkdir -p /root/.ssh && echo "Host *\n  Port 8101\n  User onos" > /root/.ssh/config && chmod 600 /root/.ssh/config
+# ONOS CLI wrapper
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'TARGET="onos@localhost"' \
+    'if [ $# -gt 0 ]; then' \
+    '    case "$1" in' \
+    '        *@*) TARGET="$1"; shift ;;' \
+    '        localhost|[0-9]*.[0-9]*.[0-9]*.[0-9]*) TARGET="onos@$1"; shift ;;' \
+    '    esac' \
+    'fi' \
+    'exec ssh -q -p 8101 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$TARGET" "$@"' \
+    > /usr/local/bin/onos && \
+    chmod +x /usr/local/bin/onos
 
-# Clone the custom ONOS repository (dev branch)
-RUN git clone https://github.com/bhuiyan-chafi/onos-classic $ONOS_ROOT
+EXPOSE 6653 6640 8181 8101 9876
 
-# Set the working directory
-WORKDIR $ONOS_ROOT
-
-# Compile ONOS during image build
-# Note: This will take a while and result in a larger image, but ensures ONOS is ready to run immediately.
-RUN bazel build onos && bazel build //:onos-local
-
-# Create a helper script to easily start ONOS
-# Refinement: DO NOT override CMD or ENTRYPOINT. Kathará relies on its own internal init process 
-# to boot the virtual node and configure its network interfaces. 
-# Instead, we create a script that users can call from their Kathará `<node>.startup` files.
-RUN echo '#!/bin/bash\nshopt -s expand_aliases\nsource $ONOS_ROOT/tools/dev/bash_profile\ncd $ONOS_ROOT\nok clean' > /usr/local/bin/start-onos \
-    && chmod +x /usr/local/bin/start-onos
+WORKDIR /
