@@ -28,6 +28,8 @@ Currently available images are:
     - Available tags: `kathara/frr:9`, `kathara/frr:10`, and `kathara/frr:latest`.
 - `kathara/krill`: extends the core image adding [Krill RPKI Certificate Authority](https://www.nlnetlabs.nl/projects/rpki/krill/).
     - Available tags: `kathara/krill:latest`.
+- `kathara/onos-classic`: extends the core image adding [ONOS](https://opennetworking.org/onos/) (Open Network Operating System) SDN Controller.
+    - Available tags: `kathara/onos-classic:latest`.
 - `kathara/openbgpd`: extend the core image adding the [OpenBGPD daemon](https://www.openbgpd.org/).
     - Available tags: `kathara/openbgpd:latest`.
 - `kathara/openvswitch`: extends the core image adding [OpenVSwitch](https://www.openvswitch.org/).
